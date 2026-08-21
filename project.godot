@@ -14,6 +14,10 @@ config/name="Flower Shop"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 
+[autoload]
+
+GameManager="*uid://dr8tq7styyp27"
+
 [display]
 
 window/size/viewport_width=1280

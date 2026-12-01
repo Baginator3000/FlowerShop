@@ -6,6 +6,8 @@ const WOOD := Color("#a77557")
 const GREEN := Color("#83a96e")
 const FRAME := Color("#edf0cc")
 
+var home_wall: MeshInstance3D
+var home_roof: Array[MeshInstance3D] = []
 var flowers: Array[Node3D] = []
 
 
@@ -48,11 +50,12 @@ func build(counter: Vector3) -> void:
 
 func _house() -> void:
 	var center := Vector3(-4.5, 0, -2.9)
-	_box(self, center + Vector3(0, 1.36, 0), Vector3(5.0, 2.72, 3.8), CREAM, true)
+	home_wall = _box(self, center + Vector3(0, 1.36, 0), Vector3(5.0, 2.72, 3.8), CREAM, true)
 	_box(self, center + Vector3(0, 0.13, 0), Vector3(5.18, 0.26, 3.96), Color("#d0a691"))
 	for side in [-1, 1]:
 		var roof := _box(self, center + Vector3(0, 3.15, side * 0.98), Vector3(5.55, 0.16, 2.45), Color("#ad655b"))
 		roof.rotation.x = side * 0.45
+		home_roof.append(roof)
 		_box(self, center + Vector3(side * 2.48, 2.7, 0), Vector3(0.1, 0.22, 3.8), WOOD)
 	_box(self, center + Vector3(-1.5, 3.44, -0.55), Vector3(0.52, 1.18, 0.67), Color("#98746b"))
 	_box(self, center + Vector3(0, 0.88, 1.94), Vector3(0.94, 1.76, 0.12), Color("#618a76"))
@@ -172,12 +175,13 @@ func _box(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color, solid 
 	return instance
 
 
-func _ball(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color) -> void:
+func _ball(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
 	mesh.radial_segments = 10
 	mesh.rings = 5
 	var instance := _mesh(parent, at, mesh, color)
 	instance.scale = dimensions
+	return instance
 
 
 func _mesh(parent: Node3D, at: Vector3, shape: PrimitiveMesh, color: Color) -> MeshInstance3D:

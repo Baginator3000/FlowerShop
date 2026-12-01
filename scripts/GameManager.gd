@@ -18,6 +18,7 @@ var money: int = STARTING_MONEY
 var level: int = 1
 var score: int = 0
 var is_game_active: bool = false
+var garden_save: Dictionary = {}
 
 # Путь для сохранения данных
 const SAVE_PATH := "user://game_save.dat"
@@ -68,6 +69,7 @@ func reset_game() -> void:
 	money = STARTING_MONEY
 	level = 1
 	score = 0
+	garden_save.clear()
 	is_game_active = true
 	
 	money_changed.emit(money)
@@ -76,18 +78,23 @@ func reset_game() -> void:
 	print("Game reset")
 
 
-func save_game() -> bool:
+func save_game(garden: Dictionary = garden_save) -> bool:
 	"""Сохранить текущее состояние игры"""
 	var save_data := {
 		"money": money,
 		"level": level,
-		"score": score
+		"score": score,
+		"garden": garden
 	}
 	
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var temp_path := SAVE_PATH + ".tmp"
+	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file:
-		file.store_var(save_data)
+		var written := file.store_var(save_data)
 		file.close()
+		if not written or DirAccess.rename_absolute(temp_path, SAVE_PATH) != OK:
+			return false
+		garden_save = garden.duplicate(true)
 		print("Game saved")
 		return true
 	else:
@@ -103,8 +110,13 @@ func load_game() -> bool:
 	
 	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
 	if file:
-		var save_data = file.get_var()
+		var saved: Variant = file.get_var()
 		file.close()
+		if not saved is Dictionary:
+			return false
+		var save_data: Dictionary = saved
+		var saved_garden: Variant = save_data.get("garden", {})
+		garden_save = saved_garden if saved_garden is Dictionary else {}
 		
 		money = save_data.get("money", STARTING_MONEY)
 		level = save_data.get("level", 1)

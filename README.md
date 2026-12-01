@@ -2,13 +2,26 @@
 
 Небольшой изометрический 3D-прототип цветочного магазина для Windows. Игровая сцена и интерфейс на русском языке.
 
-## Запуск
+## Запуск Windows-сборки
 
-1. Распакуйте [Godot 4 Standard для Windows x86_64](https://godotengine.org/download/windows/). Для проверки использовался Godot 4.7.2.
-2. Импортируйте `project.godot` в менеджере проектов Godot.
-3. Откройте проект и нажмите **F5** в редакторе.
+Дважды щёлкните `FlowerShop.exe` в папке `builds` рядом с папкой исходников. Данные игры встроены в EXE. Для запуска Godot не нужен.
 
-Для запуска из редактора достаточно Godot. Экспортные шаблоны той же версии понадобятся для сборки отдельного Windows-приложения.
+## Сборка для Windows x64
+
+1. Распакуйте [Godot 4.7.2 Standard для Windows x86_64](https://godotengine.org/download/archive/4.7.2-stable/).
+2. В редакторе откройте **Editor → Manage Export Templates** и установите [официальный архив шаблонов 4.7.2](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz).
+3. В PowerShell из корня репозитория выполните команды ниже. Укажите полный путь к консольному EXE редактора.
+
+```powershell
+$godot = 'C:\path\to\Godot_v4.7.2-stable_win64_console.exe'
+New-Item -ItemType Directory -Force ..\builds | Out-Null
+& $godot --headless --path . --editor --import
+if ($LASTEXITCODE -ne 0) { throw 'Godot import failed' }
+& $godot --headless --path . --export-release 'Windows x64' ../builds/FlowerShop.exe
+if ($LASTEXITCODE -ne 0) { throw 'Godot export failed' }
+```
+
+Сборка попадёт в папку `builds` рядом с папкой исходников. Для запуска из редактора импортируйте `project.godot` и нажмите **F5**.
 
 ## Как играть
 

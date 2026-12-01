@@ -26,6 +26,14 @@ var hint: Label
 var notice: Label
 var action: Button
 var hint_refresh_time := 0.0
+var inventory: PanelContainer
+var inventory_rows: VBoxContainer
+var inventory_notice: Label
+var sale_confirmation: ConfirmationDialog
+var pending_sale: Callable
+var transplant_button: Button
+var transplant_source: Dictionary = {}
+var transplant_ficus := false
 
 
 func _ready() -> void:
@@ -42,7 +50,7 @@ func _ready() -> void:
 	marker = yard._ball(self, Vector3.ZERO, Vector3(1.35, 0.07, 1.15), Color(1.0, 0.91, 0.57, 0.52))
 	marker.hide()
 	for index in beds.size():
-		yard._sign(self, "", yard.BEDS[index] + Vector3.UP * 1.42)
+		yard._sign(self, "", yard.bed_position(index) + Vector3.UP * 1.42)
 		indicators.append(get_child(-1) as Label3D)
 	_build_interface()
 	if GameManager.load_game():
@@ -59,7 +67,7 @@ func _physics_process(delta: float) -> void:
 	var right := camera.basis.x
 	var down := Vector3(-camera.basis.z.x, 0, -camera.basis.z.z).normalized()
 	var motion := right * direction.x - down * direction.y
-	player.velocity = Vector3.ZERO if dacha.building else motion * 4.2
+	player.velocity = Vector3.ZERO if dacha.building or _overlay_open() else motion * 4.2
 	player.move_and_slide()
 	var edge: Vector2 = Vector2(4.7, 3.7) if dacha.room else dacha.extent() - Vector2(0.35, 0.35)
 	player.position.x = clampf(player.position.x, -edge.x, edge.x)
@@ -83,12 +91,10 @@ func _physics_process(delta: float) -> void:
 	var growing := false
 	for index in beds.size():
 		var bed := beds[index]
-		if bool(bed.get("watered", false)) and float(bed["remaining"]) > 0.0:
-			bed["remaining"] = maxf(0.0, float(bed["remaining"]) - delta)
+		if advance_bed(bed, delta, dacha.starter_irrigation):
 			growing = true
-			if float(bed["remaining"]) == 0.0:
-				_redraw(index)
-				_save()
+			_redraw(index)
+			_save()
 	if growing or dacha.focus >= 0 or not dacha.building:
 		hint_refresh_time += delta
 		if hint_refresh_time >= 0.25:
@@ -100,7 +106,39 @@ func _axis(positive: Key, negative: Key, arrow_positive: Key, arrow_negative: Ke
 	return float(Input.is_physical_key_pressed(positive) or Input.is_physical_key_pressed(arrow_positive)) - float(Input.is_physical_key_pressed(negative) or Input.is_physical_key_pressed(arrow_negative))
 
 
+func _overlay_open() -> bool:
+	return inventory.visible or sale_confirmation.visible or dacha.shop.visible or dacha.design.visible or dacha.book.visible or dacha.purchase.visible
+
+
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.physical_keycode != KEY_ESCAPE:
+		return
+	if sale_confirmation.visible:
+		sale_confirmation.hide()
+	elif dacha.purchase.visible:
+		dacha.purchase.hide()
+	elif dacha.design.visible:
+		dacha.design.hide()
+	elif dacha.book.visible:
+		dacha.book.hide()
+	elif inventory.visible:
+		inventory.hide()
+	elif dacha.shop.visible:
+		dacha.shop.hide()
+	elif dacha.building:
+		dacha.set_build(false)
+	elif not transplant_source.is_empty():
+		transplant_source = {}
+		transplant_ficus = false
+		notice.text = "Пересадка отменена."
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _overlay_open():
+		return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP: camera.size = maxf(8.0, camera.size - 1.5)
@@ -114,7 +152,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
+	if not _overlay_open() and event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_B:
 			dacha.set_build(not dacha.building)
 			_refresh()
@@ -135,34 +173,52 @@ func _nearby() -> int:
 		dacha.focus = -1
 		return -1
 	dacha.focus = dacha.nearest_plant(player.position)
-	if dacha.focus >= 0:
-		return beds.size() + 1
 	if dacha.room:
+		if dacha.focus >= 0:
+			return beds.size() + 1
 		return beds.size() + 2 if player.position.z >= 2.8 else -1
-	if player.position.distance_to(Vector3(-4.5, 0, -0.3)) < 1.15:
+	if player.position.distance_to(yard.fixed_point("home", Vector3(-4.5, 0, -0.3))) < 1.15:
 		return beds.size() + 2
 	var nearest := REACH
 	var result := -1
+	dacha.pot_focus = dacha.nearest_pot(player.position)
+	if dacha.pot_focus >= 0:
+		var cell: Vector2 = dacha.placed[dacha.pot_focus]["cell"]
+		nearest = player.position.distance_to(Vector3(cell.x, 0, cell.y))
+		result = beds.size() + 3
 	for index in yard.BEDS.size():
-		var distance := player.position.distance_to(yard.BEDS[index])
+		var distance := player.position.distance_to(yard.bed_position(index))
 		if distance < nearest:
 			nearest = distance
 			result = index
-	if player.position.distance_to(COUNTER) < nearest:
+	if dacha.focus >= 0:
+		var plant_cell: Vector2 = dacha.placed[dacha.focus]["cell"]
+		var gap := player.position.distance_to(Vector3(plant_cell.x, 0, plant_cell.y))
+		if gap < nearest:
+			nearest = gap
+			result = beds.size() + 1
+	if player.position.distance_to(yard.fixed_point("counter", COUNTER)) < nearest:
 		return beds.size()
 	return result
 
 
 func interact() -> void:
+	if _overlay_open():
+		return
+	if not transplant_source.is_empty():
+		transplant()
+		return
 	var target := _nearby()
 	if target < 0:
 		return
-	if target == beds.size() + 2:
+	if target == beds.size() + 3:
+		dacha.tend_pot(dacha.pot_focus)
+	elif target == beds.size() + 2:
 		dacha.toggle_room()
 	elif target == beds.size() + 1:
 		dacha.water(dacha.focus)
 	elif target == beds.size():
-		_sell()
+		_open_inventory()
 	else:
 		_tend(target)
 		_redraw(target)
@@ -170,35 +226,241 @@ func interact() -> void:
 
 
 func _tend(index: int) -> void:
-	var bed := beds[index]
+	beds[index] = tend_bed(beds[index])
+	_save()
+
+
+func tend_bed(bed: Dictionary) -> Dictionary:
 	if bed.is_empty():
 		var kind := seeds.selected
-		beds[index] = {"kind": kind, "watered": false, "remaining": FLOWERS[kind]["seconds"]}
 		notice.text = "Посадили семена. Теперь полейте их."
-	elif not bed["watered"]:
+		return {"kind": kind, "watered": false, "remaining": FLOWERS[kind]["seconds"]}
+	if not bed["watered"]:
 		bed["watered"] = true
 		notice.text = "Полили. Можно заняться соседними горшками."
 	elif float(bed["remaining"]) <= 0.0:
 		bouquet[int(bed["kind"])] += 1
-		beds[index] = {}
 		notice.text = "Цветок в корзине. Его можно продать у прилавка."
-	else:
+		return {}
+	return bed
+
+
+func advance_bed(bed: Dictionary, delta: float, irrigated: bool) -> bool:
+	if bed.is_empty() or float(bed["remaining"]) <= 0.0:
+		return false
+	var was_dry := not bool(bed["watered"])
+	if was_dry and not irrigated:
+		return false
+	bed["watered"] = true
+	bed["remaining"] = maxf(0.0, float(bed["remaining"]) - delta)
+	return was_dry or float(bed["remaining"]) == 0.0
+
+
+func bed_stage(bed: Dictionary) -> int:
+	if bed.is_empty():
+		return 0
+	if not bed["watered"]:
+		return 1
+	return 2 if float(bed["remaining"]) > 0 else 3
+
+
+func transplant() -> void:
+	if _overlay_open() or dacha.building:
 		return
+	var target := _nearby()
+	if transplant_source.is_empty():
+		var bed := focused_bed(target)
+		transplant_ficus = target == beds.size() + 1 and dacha.focus >= 0 and not Dacha.Catalog.FLOWER_IDS.has(dacha.placed[dacha.focus]["id"])
+		if transplant_ficus:
+			bed = dacha.placed[dacha.focus]
+		if bed.is_empty():
+			return
+		transplant_source = bed
+		notice.text = "Подойдите к пустому новому горшку и нажмите E. Esc отменяет пересадку."
+		_refresh()
+		return
+	if target != beds.size() + 3 or not focused_bed(target).is_empty():
+		notice.text = "Для пересадки нужен пустой горшок в теплице."
+		return
+	var destination := dacha.pot_focus
+	if transplant_ficus:
+		transplant_decor(destination)
+		return
+	for index in beds.size():
+		if is_same(beds[index], transplant_source):
+			beds[index] = {}
+			_redraw(index)
+			finish_transplant(destination)
+			return
+	for index in dacha.placed.size():
+		if is_same(dacha.placed[index].get("bed"), transplant_source):
+			dacha.placed[index]["bed"] = {}
+			dacha.redraw(index)
+			finish_transplant(destination)
+			return
+	transplant_source = {}
+	notice.text = "Исходное растение недоступно."
+
+
+func transplant_decor(destination: int) -> void:
+	var target: Dictionary = dacha.placed[destination]
+	for index in dacha.placed.size():
+		if not is_same(dacha.placed[index], transplant_source):
+			continue
+		var candidate := transplant_source.duplicate(true)
+		candidate["cell"] = target["cell"]
+		var radius := dacha.footprint(candidate) * 0.5
+		if maxf(radius.x, radius.y) > 0.51:
+			notice.text = "Для этого фикуса нужен горшок побольше."
+			return
+		var greenhouse := dacha.greenhouse_at(dacha.area(candidate))
+		if greenhouse == -2 or greenhouse != dacha.greenhouse_at(dacha.area(target)):
+			notice.text = "Для фикуса в этом горшке мало места."
+			return
+		for other in dacha.placed:
+			if is_same(other, target) or is_same(other, transplant_source) or other.get("room", false) != dacha.room or other["id"] == "glasshouse":
+				continue
+			if dacha.area(candidate).grow(0.1).intersects(dacha.area(other)):
+				notice.text = "Для фикуса в этом горшке мало места."
+				return
+		dacha.placed[destination] = candidate
+		candidate["planter"] = target.get("paint", Dacha.Catalog.ITEMS["pot"][4])
+		var previous_pot: Variant = transplant_source.get("planter")
+		if previous_pot == null:
+			dacha.placed.remove_at(index)
+		else:
+			dacha.placed[index] = {"id": "pot", "cell": transplant_source["cell"], "room": dacha.room, "paint": previous_pot}
+		transplant_source = {}
+		transplant_ficus = false
+		dacha.rebuild()
+		focus = -1
+		dacha.focus = -1
+		dacha.pot_focus = -1
+		notice.text = "Фикус пересажен. Возраст, сорт и влажность сохранены."
+		_save()
+		_refresh()
+		return
+	transplant_source = {}
+	transplant_ficus = false
+	notice.text = "Исходное растение недоступно."
+
+
+func finish_transplant(destination: int) -> void:
+	dacha.placed[destination]["bed"] = transplant_source
+	transplant_source = {}
+	dacha.redraw(destination)
+	notice.text = "Цветок пересажен. Рост и полив сохранены."
 	_save()
+	_refresh()
 
 
-func _sell() -> void:
+func focused_bed(target: int) -> Dictionary:
+	if target >= 0 and target < beds.size():
+		return beds[target]
+	if target == beds.size() + 3 and dacha.pot_focus >= 0:
+		return dacha.placed[dacha.pot_focus].get("bed", {})
+	return {}
+
+
+func _open_inventory() -> void:
+	if sale_confirmation.visible:
+		return
+	if inventory.visible:
+		inventory.hide()
+		return
+	dacha.set_build(false)
+	dacha.shop.hide()
+	dacha.book.hide()
+	dacha.design.hide()
+	inventory_notice.text = ""
+	inventory.show()
+	_refresh_inventory()
+
+
+func _refresh_inventory() -> void:
+	for child in inventory_rows.get_children():
+		inventory_rows.remove_child(child)
+		child.queue_free()
+	var total := 0
+	for kind in bouquet.size():
+		var unit_price := int(FLOWERS[kind]["price"])
+		var count := bouquet[kind]
+		total += count * unit_price
+		var label := "%s · %d × %d = %d монет" % [FLOWERS[kind]["name"], count, unit_price, count * unit_price]
+		_inventory_label(label)
+		var button := dacha.button(inventory_rows, "Продать 1 шт.", _confirm_sale.bind(
+			"Продать «%s» за %d монет?" % [FLOWERS[kind]["name"], unit_price], _sell_flowers.bind(kind)))
+		button.disabled = count == 0
+	var all := dacha.button(inventory_rows, "Продать все цветы · %d монет" % total,
+		_confirm_sale.bind("Продать всю корзину за %d монет?" % total, _sell_flowers.bind(-1)))
+	all.disabled = total == 0
+	_inventory_label("Фикусы · склад и участок")
+	for records in [dacha.stock, dacha.placed]:
+		for index in records.size():
+			var item: Dictionary = records[index]
+			var id := String(item["id"])
+			if not Dacha.Catalog.PLANTS.has(id) or Dacha.Catalog.FLOWER_IDS.has(id):
+				continue
+			var phase := dacha.stage(item, item.get("age", 0.0))
+			var price := _ficus_price(item)
+			var location := ("В доме %s" if item.get("room", false) else "На участке %s") % item["cell"] if is_same(records, dacha.placed) else "На складе №%d" % (index + 1)
+			var label := "%s · %s · %s · %d монет" % [dacha.item_name(id), location, ["Молодой", "Подросший", "Взрослый"][phase], price]
+			dacha.button(inventory_rows, label, _confirm_sale.bind("Продать этот фикус?\n" + label,
+				_sell_ficus.bind(records, index, item, price)))
+
+
+func _inventory_label(value: String) -> void:
+	var label := Label.new()
+	label.text = value
+	inventory_rows.add_child(label)
+
+
+func _confirm_sale(question: String, operation: Callable) -> void:
+	pending_sale = operation
+	sale_confirmation.dialog_text = question
+	sale_confirmation.popup_centered()
+
+
+func _sell_flowers(kind: int) -> void:
 	var earnings := 0
 	var count := 0
-	for kind in bouquet.size():
-		earnings += bouquet[kind] * int(FLOWERS[kind]["price"])
-		count += bouquet[kind]
-		bouquet[kind] = 0
+	for index in bouquet.size():
+		if kind >= 0 and index != kind:
+			continue
+		var amount := bouquet[index] if kind < 0 else mini(1, bouquet[index])
+		earnings += amount * int(FLOWERS[index]["price"])
+		count += amount
+		bouquet[index] -= amount
 	if count > 0:
 		GameManager.add_money(earnings)
 		GameManager.add_score(count * GameManager.SCORE_PER_SALE)
 		notice.text = "Продано цветов: %d. Выручка: %d монет." % [count, earnings]
 		_save()
+		inventory_notice.text = notice.text
+	_refresh_inventory()
+
+
+func _ficus_price(item: Dictionary) -> int:
+	return [11, 24, 42][dacha.stage(item, item.get("age", 0.0))]
+
+
+func _sell_ficus(records: Array[Dictionary], index: int, expected: Dictionary, price: int) -> void:
+	if index >= records.size() or not is_same(records[index], expected):
+		return
+	if is_same(records, dacha.placed) and expected.has("planter"):
+		records[index] = {"id": "pot", "cell": expected["cell"], "room": expected.get("room", false), "paint": expected["planter"]}
+	else:
+		records.remove_at(index)
+	dacha.cancel()
+	dacha.rebuild()
+	dacha.update_stock()
+	GameManager.add_money(price)
+	notice.text = "Фикус продан. Выручка: %d монет." % price
+	focus = -1
+	dacha.focus = -1
+	_save()
+	inventory_notice.text = notice.text
+	_refresh_inventory()
 
 
 func _redraw(index: int) -> void:
@@ -254,22 +516,29 @@ func _notification(what: int) -> void:
 
 func _refresh() -> void:
 	dacha.refresh_offer()
+	dacha.refresh_irrigation()
+	transplant_button.visible = not dacha.building and not _overlay_open() and (not transplant_source.is_empty() or not focused_bed(focus).is_empty() or (focus == beds.size() + 1 and dacha.focus >= 0 and not Dacha.Catalog.FLOWER_IDS.has(dacha.placed[dacha.focus]["id"])))
+	transplant_button.text = "Пересадить сюда" if not transplant_source.is_empty() else "Пересадить растение"
 	marker.visible = focus >= 0 and not dacha.building
 	for index in beds.size():
 		var bed := beds[index]
+		indicators[index].position = yard.bed_position(index) + Vector3.UP * 1.42
 		indicators[index].visible = not bed.is_empty() and not dacha.room and not dacha.building
 		if not bed.is_empty():
 			var left := ceili(float(bed["remaining"]))
 			indicators[index].text = "Полить" if not bed["watered"] else ("%d с" % left if left > 0 else "Готово")
 	if marker.visible:
-		var point := COUNTER
+		var point := yard.fixed_point("counter", COUNTER)
 		if focus < beds.size():
-			point = yard.BEDS[focus]
+			point = yard.bed_position(focus)
 		elif focus == beds.size() + 1 and dacha.focus >= 0:
 			var cell: Vector2 = dacha.placed[dacha.focus]["cell"]
 			point = Vector3(cell.x, 0, cell.y)
+		elif focus == beds.size() + 3 and dacha.pot_focus >= 0:
+			var cell: Vector2 = dacha.placed[dacha.pot_focus]["cell"]
+			point = Vector3(cell.x, 0, cell.y)
 		elif focus == beds.size() + 2:
-			point = Vector3(0, 0, 3.35) if dacha.room else Vector3(-4.5, 0, -0.3)
+			point = Vector3(0, 0, 3.35) if dacha.room else yard.fixed_point("home", Vector3(-4.5, 0, -0.3))
 		marker.position = point + Vector3.UP * 0.06
 	var count: int = bouquet[0] + bouquet[1] + bouquet[2]
 	balance.text = "%d монет    ·    Цветы в корзине: %d" % [GameManager.money, count]
@@ -290,10 +559,16 @@ func _refresh() -> void:
 		return
 	if focus == beds.size():
 		hint.text = "В корзине нет цветов для продажи" if count == 0 else "Прилавок у дома"
-		action.text = "Продать цветы [E]"
-		action.disabled = count == 0
+		action.text = "Открыть инвентарь [E]"
+		action.disabled = false
 		return
-	var bed := beds[focus]
+	var bed: Dictionary
+	if focus == beds.size() + 3:
+		if dacha.pot_focus < 0:
+			return
+		bed = dacha.placed[dacha.pot_focus].get("bed", {})
+	else:
+		bed = beds[focus]
 	if bed.is_empty():
 		hint.text = "Свободный горшок"
 		action.text = "Посадить [E]"
@@ -345,6 +620,7 @@ func _build_interface() -> void:
 	action.pressed.connect(interact)
 	action.focus_mode = Control.FOCUS_NONE
 	row.add_child(action)
+	transplant_button = dacha.button(row, "Пересадить цветок", transplant)
 	var save_button := Button.new()
 	save_button.text = "Сохранить"
 	save_button.pressed.connect(_manual_save)
@@ -358,6 +634,30 @@ func _build_interface() -> void:
 	keys.add_theme_font_size_override("font_size", 14)
 	bottom.add_child(keys)
 	dacha.make_interface(screen)
+	dacha.button(top, "Инвентарь", _open_inventory)
+	inventory = PanelContainer.new()
+	screen.add_child(inventory)
+	inventory.custom_minimum_size = Vector2(560, 420)
+	inventory.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	inventory.position -= inventory.custom_minimum_size * 0.5
+	var contents := VBoxContainer.new()
+	inventory.add_child(contents)
+	dacha.button(contents, "Закрыть [Esc]", inventory.hide)
+	inventory_notice = Label.new()
+	contents.add_child(inventory_notice)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	contents.add_child(scroll)
+	inventory_rows = VBoxContainer.new()
+	inventory_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(inventory_rows)
+	inventory.hide()
+	sale_confirmation = ConfirmationDialog.new()
+	sale_confirmation.title = "Подтверждение продажи"
+	sale_confirmation.ok_button_text = "Продать"
+	sale_confirmation.cancel_button_text = "Отмена"
+	sale_confirmation.confirmed.connect(func(): pending_sale.call())
+	screen.add_child(sale_confirmation)
 
 
 func _panel(screen: Control, at_bottom: bool) -> VBoxContainer:

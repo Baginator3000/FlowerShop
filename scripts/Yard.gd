@@ -9,6 +9,33 @@ const FRAME := Color("#edf0cc")
 var home_wall: MeshInstance3D
 var home_roof: Array[MeshInstance3D] = []
 var flowers: Array[Node3D] = []
+var fixed: Dictionary = {}
+const FIXED_CENTERS := {"home": Vector2(-4.5, -2.9), "starter_glass": Vector2(4, -2.55), "counter": Vector2(-3.2, 0.9)}
+
+
+func begin_fixed(id: String) -> Node3D:
+	var root := Node3D.new()
+	add_child(root)
+	fixed[id] = root
+	return root
+
+
+func finish_fixed(id: String) -> void:
+	var root: Node3D = fixed[id]
+	var cell: Vector2 = FIXED_CENTERS[id]
+	var center := Vector3(cell.x, 0, cell.y)
+	for child in root.get_children():
+		child.position -= center
+	root.position = center
+
+
+func fixed_point(id: String, original: Vector3) -> Vector3:
+	var center: Vector2 = FIXED_CENTERS[id]
+	return fixed[id].transform * (original - Vector3(center.x, 0, center.y))
+
+
+func bed_position(index: int) -> Vector3:
+	return fixed_point("starter_glass", BEDS[index])
 
 
 func build(counter: Vector3) -> void:
@@ -29,14 +56,16 @@ func build(counter: Vector3) -> void:
 	add_child(sun)
 	_box(self, Vector3(0, -0.55, 0), Vector3(19.2, 0.8, 13.2), Color("#9c775c"))
 	_box(self, Vector3(0, -0.2, 0), Vector3(19.2, 0.4, 13.2), GREEN)
-	for index in 12:
-		var step := Vector3(-4.3 + index * 0.78, 0.015, 2.4 + sin(index * 0.65) * 0.22)
-		_box(self, step, Vector3(0.69, 0.045, 0.82), Color("#e4c59f")).rotation.y = sin(index) * 0.12
-	_house()
-	_greenhouse()
-	_box(self, counter + Vector3(0, 0.4, 0), Vector3(1.7, 0.8, 0.65), WOOD, true)
-	_box(self, counter + Vector3(0, 0.82, 0), Vector3(1.84, 0.1, 0.79), CREAM)
-	_sign(self, "Прилавок", counter + Vector3(0, 1.1, 0.16))
+	var house := begin_fixed("home")
+	_house(house)
+	finish_fixed("home")
+	_greenhouse(begin_fixed("starter_glass"))
+	finish_fixed("starter_glass")
+	var stand := begin_fixed("counter")
+	_box(stand, counter + Vector3(0, 0.4, 0), Vector3(1.7, 0.8, 0.65), WOOD, true)
+	_box(stand, counter + Vector3(0, 0.82, 0), Vector3(1.84, 0.1, 0.79), CREAM)
+	_sign(stand, "Прилавок", counter + Vector3(0, 1.1, 0.16))
+	finish_fixed("counter")
 	for point in [Vector3(-8.1, 0, -4.5), Vector3(8, 0, -4.3), Vector3(8.35, 0, 3.8), Vector3(-7.3, 0, 4.1)]:
 		_tree(point)
 	for index in 15:
@@ -48,55 +77,58 @@ func build(counter: Vector3) -> void:
 		_ball(self, position, Vector3(0.16, 0.12, 0.16), Color("#f2c0bc") if index % 2 == 0 else Color("#ffedba"))
 
 
-func _house() -> void:
-	var center := Vector3(-4.5, 0, -2.9)
-	home_wall = _box(self, center + Vector3(0, 1.36, 0), Vector3(5.0, 2.72, 3.8), CREAM, true)
-	_box(self, center + Vector3(0, 0.13, 0), Vector3(5.18, 0.26, 3.96), Color("#d0a691"))
+func _house(parent: Node3D = self, center: Vector3 = Vector3(-4.5, 0, -2.9), wall_color: Color = CREAM, roof_color: Color = Color("#ad655b")) -> void:
+	var wall := _box(parent, center + Vector3(0, 1.36, 0), Vector3(5.0, 2.72, 3.8), wall_color, is_same(parent, fixed.get("home")))
+	if is_same(parent, fixed.get("home")):
+		home_wall = wall
+	_box(parent, center + Vector3(0, 0.13, 0), Vector3(5.18, 0.26, 3.96), Color("#d0a691"))
 	for side in [-1, 1]:
-		var roof := _box(self, center + Vector3(0, 3.15, side * 0.98), Vector3(5.55, 0.16, 2.45), Color("#ad655b"))
+		var roof := _box(parent, center + Vector3(0, 3.15, side * 0.98), Vector3(5.55, 0.16, 2.45), roof_color)
 		roof.rotation.x = side * 0.45
-		home_roof.append(roof)
-		_box(self, center + Vector3(side * 2.48, 2.7, 0), Vector3(0.1, 0.22, 3.8), WOOD)
-	_box(self, center + Vector3(-1.5, 3.44, -0.55), Vector3(0.52, 1.18, 0.67), Color("#98746b"))
-	_box(self, center + Vector3(0, 0.88, 1.94), Vector3(0.94, 1.76, 0.12), Color("#618a76"))
-	_box(self, center + Vector3(0.31, 0.91, 2.02), Vector3(0.08, 0.08, 0.07), Color("#ffdd8f"))
+		if is_same(parent, fixed.get("home")):
+			home_roof.append(roof)
+		_box(parent, center + Vector3(side * 2.48, 2.7, 0), Vector3(0.1, 0.22, 3.8), WOOD)
+	_box(parent, center + Vector3(-1.5, 3.44, -0.55), Vector3(0.52, 1.18, 0.67), Color("#98746b"))
+	_box(parent, center + Vector3(0, 0.88, 1.94), Vector3(0.94, 1.76, 0.12), Color("#618a76"))
+	_box(parent, center + Vector3(0.31, 0.91, 2.02), Vector3(0.08, 0.08, 0.07), Color("#ffdd8f"))
 	for x in [-1.6, 1.6]:
 		var window_center := center + Vector3(x, 1.46, 1.93)
-		_box(self, window_center, Vector3(0.93, 0.94, 0.15), WOOD)
-		_box(self, window_center + Vector3(0, 0, 0.09), Vector3(0.74, 0.73, 0.05), Color("#ffe4a3"))
-		_box(self, window_center + Vector3(0, 0, 0.13), Vector3(0.06, 0.75, 0.05), CREAM)
-		_box(self, window_center + Vector3(0, -0.45, 0.18), Vector3(1.05, 0.21, 0.36), Color("#a66f54"))
+		_box(parent, window_center, Vector3(0.93, 0.94, 0.15), WOOD)
+		_box(parent, window_center + Vector3(0, 0, 0.09), Vector3(0.74, 0.73, 0.05), Color("#ffe4a3"))
+		_box(parent, window_center + Vector3(0, 0, 0.13), Vector3(0.06, 0.75, 0.05), CREAM)
+		_box(parent, window_center + Vector3(0, -0.45, 0.18), Vector3(1.05, 0.21, 0.36), Color("#a66f54"))
 		for index in 5:
-			_ball(self, window_center + Vector3(-0.4 + index * 0.2, -0.3, 0.18), Vector3(0.19, 0.19, 0.19), Color("#dfa0b3"))
-	_sign(self, "Цветочный дом", center + Vector3(0, 2.28, 2.03))
+			_ball(parent, window_center + Vector3(-0.4 + index * 0.2, -0.3, 0.18), Vector3(0.19, 0.19, 0.19), Color("#dfa0b3"))
+	if is_same(parent, fixed.get("home")):
+		_sign(parent, "Цветочный дом", center + Vector3(0, 2.28, 2.03))
 
 
-func _greenhouse() -> void:
-	_box(self, Vector3(4, 0.02, -2.55), Vector3(5.9, 0.08, 4.5), Color("#d8caab"))
+func _greenhouse(parent: Node3D) -> void:
+	_box(parent, Vector3(4, 0.02, -2.55), Vector3(5.9, 0.08, 4.5), Color("#d8caab"))
 	for x in [1.15, 4.0, 6.85]:
 		for z in [-4.7, -0.4]:
-			_box(self, Vector3(x, 1.18, z), Vector3(0.095, 2.35, 0.095), FRAME)
+			_box(parent, Vector3(x, 1.18, z), Vector3(0.095, 2.35, 0.095), FRAME)
 		for side in [-1, 1]:
-			var rafter := _box(self, Vector3(x, 2.71, -2.55 + side * 1.07), Vector3(0.095, 0.1, 2.28), FRAME)
+			var rafter := _box(parent, Vector3(x, 2.71, -2.55 + side * 1.07), Vector3(0.095, 0.1, 2.28), FRAME)
 			rafter.rotation.x = side * 0.34
 	for z in [-4.7, -0.4]:
-		_box(self, Vector3(4, 2.35, z), Vector3(5.8, 0.1, 0.1), FRAME)
-	_box(self, Vector3(4, 3.08, -2.55), Vector3(5.8, 0.1, 0.1), FRAME)
+		_box(parent, Vector3(4, 2.35, z), Vector3(5.8, 0.1, 0.1), FRAME)
+	_box(parent, Vector3(4, 3.08, -2.55), Vector3(5.8, 0.1, 0.1), FRAME)
 	var glass := Color(0.58, 0.82, 0.77, 0.19)
-	_box(self, Vector3(4, 1.2, -4.7), Vector3(5.6, 2.22, 0.035), glass, true)
-	_box(self, Vector3(6.85, 1.2, -2.55), Vector3(0.06, 2.22, 4.25), glass, true)
-	_box(self, Vector3(1.15, 1.2, -2.55), Vector3(0.06, 2.22, 4.25), glass, true)
+	_box(parent, Vector3(4, 1.2, -4.7), Vector3(5.6, 2.22, 0.035), glass, true)
+	_box(parent, Vector3(6.85, 1.2, -2.55), Vector3(0.06, 2.22, 4.25), glass, true)
+	_box(parent, Vector3(1.15, 1.2, -2.55), Vector3(0.06, 2.22, 4.25), glass, true)
 	for side in [-1, 1]:
-		var roof := _box(self, Vector3(4, 2.72, -2.55 + side * 1.07), Vector3(5.65, 0.035, 2.23), glass)
+		var roof := _box(parent, Vector3(4, 2.72, -2.55 + side * 1.07), Vector3(5.65, 0.035, 2.23), glass)
 		roof.rotation.x = side * 0.34
-	_sign(self, "Теплица", Vector3(4, 2.1, -0.39))
+	_sign(parent, "Теплица", Vector3(4, 2.1, -0.39))
 	for bed in BEDS:
-		_box(self, bed + Vector3(0, 0.22, 0), Vector3(1.1, 0.39, 0.82), Color("#b4775d"), true)
-		_box(self, bed + Vector3(0, 0.43, 0), Vector3(1.12, 0.1, 0.85), Color("#ca9371"))
-		_box(self, bed + Vector3(0, 0.486, 0), Vector3(0.94, 0.018, 0.68), Color("#634d3c"))
+		_box(parent, bed + Vector3(0, 0.22, 0), Vector3(1.1, 0.39, 0.82), Color("#b4775d"), true)
+		_box(parent, bed + Vector3(0, 0.43, 0), Vector3(1.12, 0.1, 0.85), Color("#ca9371"))
+		_box(parent, bed + Vector3(0, 0.486, 0), Vector3(0.94, 0.018, 0.68), Color("#634d3c"))
 		var flower := Node3D.new()
 		flower.position = bed + Vector3(0, 0.49, 0)
-		add_child(flower)
+		parent.add_child(flower)
 		flowers.append(flower)
 
 
@@ -120,7 +152,10 @@ func make_player() -> CharacterBody3D:
 
 
 func show_flower(index: int, stage: int, color: Color, kind := 0) -> void:
-	var plant := flowers[index]
+	draw_flower(flowers[index], stage, color, kind)
+
+
+func draw_flower(plant: Node3D, stage: int, color: Color, kind: int) -> void:
 	for child in plant.get_children():
 		plant.remove_child(child)
 		child.queue_free()

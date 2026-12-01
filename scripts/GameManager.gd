@@ -23,6 +23,8 @@ var garden_save: Dictionary = {}
 # Путь для сохранения данных
 const SAVE_PATH := "user://game_save.dat"
 const BACKUP_PATH := "user://game_save.bak"
+const PREVIOUS_PATH := "user://../0.2/game_save.dat"
+const PREVIOUS_BACKUP := "user://../0.2/game_save.bak"
 const LEGACY_PATH := "user://../../Godot/app_userdata/Flower Shop/game_save.dat"
 
 
@@ -83,7 +85,7 @@ func reset_game() -> void:
 func save_game(garden: Dictionary = garden_save) -> bool:
 	"""Сохранить текущее состояние игры"""
 	var save_data := {
-		"version": 2,
+		"version": 3,
 		"money": money,
 		"level": level,
 		"score": score,
@@ -116,7 +118,7 @@ func save_game(garden: Dictionary = garden_save) -> bool:
 func load_game() -> bool:
 	"""Загрузить сохраненное состояние игры"""
 	var save_data: Dictionary = {}
-	for path in [SAVE_PATH, BACKUP_PATH, SAVE_PATH + ".tmp", LEGACY_PATH]:
+	for path in [SAVE_PATH, BACKUP_PATH, SAVE_PATH + ".tmp", PREVIOUS_PATH, PREVIOUS_BACKUP, LEGACY_PATH]:
 		save_data = _read_save(path)
 		if not save_data.is_empty():
 			break
@@ -153,7 +155,7 @@ func _read_save(path: String) -> Dictionary:
 	for key in ["money", "score", "level"]:
 		if data.has(key) and not data[key] is int:
 			return {}
-	if not data.has("money") or data.get("version", 1) not in [1, 2]:
+	if not data.has("money") or data.get("version", 1) not in [1, 2, 3]:
 		return {}
 	return data
 

@@ -486,6 +486,7 @@ func make_interface(screen: Control) -> void:
 	stock_list = OptionButton.new()
 	layout.add_child(stock_list)
 	stock_list.item_selected.connect(select_stock)
+	update_stock()
 	button(layout, "Повернуть [R]", rotate_held)
 	button(layout, "Убрать выбранное на склад", store_held)
 	button(layout, "Отмена [ПКМ]", cancel)

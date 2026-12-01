@@ -1,5 +1,6 @@
 extends Node3D
 
+const Dacha := preload("res://scripts/Dacha.gd")
 const Yard := preload("res://scripts/Yard.gd")
 const FLOWERS := [
 	{"name": "Тюльпан", "color": Color("#ed859b"), "seconds": 9.0, "price": 25},
@@ -10,6 +11,10 @@ const COUNTER := Vector3(-3.2, 0, 0.9)
 const REACH := 1.65
 
 var yard := Yard.new()
+var dacha := Dacha.new()
+var marker: MeshInstance3D
+var indicators: Array[Label3D] = []
+var autosave := 0.0
 var player: CharacterBody3D
 var camera: Camera3D
 var beds: Array[Dictionary] = [{}, {}, {}]
@@ -32,12 +37,17 @@ func _ready() -> void:
 	camera.set_orthogonal(16.0, 0.1, 100.0)
 	camera.position = Vector3(15, 15, 15)
 	camera.look_at(Vector3(0, 0.4, 0.3))
+	add_child(dacha)
+	dacha.setup(self)
+	marker = yard._ball(self, Vector3.ZERO, Vector3(1.35, 0.07, 1.15), Color(1.0, 0.91, 0.57, 0.52))
+	marker.hide()
+	for index in beds.size():
+		yard._sign(self, "", yard.BEDS[index] + Vector3.UP * 1.42)
+		indicators.append(get_child(-1) as Label3D)
 	_build_interface()
-	if FileAccess.file_exists(GameManager.SAVE_PATH):
-		if GameManager.load_game():
-			_restore()
-		else:
-			notice.text = "Не удалось открыть сохранение."
+	if GameManager.load_game():
+		_restore()
+		_save()
 	_refresh()
 
 
@@ -49,10 +59,22 @@ func _physics_process(delta: float) -> void:
 	var right := camera.basis.x
 	var down := Vector3(-camera.basis.z.x, 0, -camera.basis.z.z).normalized()
 	var motion := right * direction.x - down * direction.y
-	player.velocity = motion * 4.2
+	player.velocity = Vector3.ZERO if dacha.building else motion * 4.2
 	player.move_and_slide()
-	player.position.x = clampf(player.position.x, -9.0, 9.0)
-	player.position.z = clampf(player.position.z, -6.0, 6.0)
+	var edge: Vector2 = Vector2(4.7, 3.7) if dacha.room else dacha.extent() - Vector2(0.35, 0.35)
+	player.position.x = clampf(player.position.x, -edge.x, edge.x)
+	player.position.z = clampf(player.position.z, -edge.y, edge.y)
+	if dacha.building:
+		var shift := motion * delta * 2.0
+		camera.position += shift
+	else:
+		var destination := Vector3(15, 15, 15) + player.position * 0.58
+		camera.position = camera.position.lerp(destination, minf(delta * 4, 1.0))
+	dacha.tick(delta)
+	autosave += delta
+	if autosave >= 12.0:
+		autosave = 0.0
+		_save()
 	var next_focus := _nearby()
 	if next_focus != focus:
 		focus = next_focus
@@ -67,7 +89,7 @@ func _physics_process(delta: float) -> void:
 			if float(bed["remaining"]) == 0.0:
 				_redraw(index)
 				_save()
-	if growing:
+	if growing or dacha.focus >= 0 or not dacha.building:
 		hint_refresh_time += delta
 		if hint_refresh_time >= 0.25:
 			hint_refresh_time = 0.0
@@ -78,9 +100,29 @@ func _axis(positive: Key, negative: Key, arrow_positive: Key, arrow_negative: Ke
 	return float(Input.is_physical_key_pressed(positive) or Input.is_physical_key_pressed(arrow_positive)) - float(Input.is_physical_key_pressed(negative) or Input.is_physical_key_pressed(arrow_negative))
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP: camera.size = maxf(8.0, camera.size - 1.5)
+			MOUSE_BUTTON_WHEEL_DOWN: camera.size = minf(30.0, camera.size + 1.5)
+			MOUSE_BUTTON_LEFT:
+				if dacha.building:
+					dacha.click()
+			MOUSE_BUTTON_RIGHT:
+				if dacha.building:
+					dacha.cancel()
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_E:
+		if event.physical_keycode == KEY_B:
+			dacha.set_build(not dacha.building)
+			_refresh()
+		elif event.physical_keycode == KEY_ESCAPE and dacha.building:
+			dacha.set_build(false)
+		elif event.physical_keycode == KEY_R and dacha.building:
+			dacha.rotate_held()
+		elif event.physical_keycode == KEY_E:
 			interact()
 		elif event.physical_keycode == KEY_F5:
 			_manual_save()
@@ -89,6 +131,16 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _nearby() -> int:
+	if dacha.building:
+		dacha.focus = -1
+		return -1
+	dacha.focus = dacha.nearest_plant(player.position)
+	if dacha.focus >= 0:
+		return beds.size() + 1
+	if dacha.room:
+		return beds.size() + 2 if player.position.z >= 2.8 else -1
+	if player.position.distance_to(Vector3(-4.5, 0, -0.3)) < 1.15:
+		return beds.size() + 2
 	var nearest := REACH
 	var result := -1
 	for index in yard.BEDS.size():
@@ -105,7 +157,11 @@ func interact() -> void:
 	var target := _nearby()
 	if target < 0:
 		return
-	if target == beds.size():
+	if target == beds.size() + 2:
+		dacha.toggle_room()
+	elif target == beds.size() + 1:
+		dacha.water(dacha.focus)
+	elif target == beds.size():
 		_sell()
 	else:
 		_tend(target)
@@ -158,7 +214,7 @@ func _redraw(index: int) -> void:
 
 
 func _save() -> bool:
-	var saved := GameManager.save_game({"beds": beds, "bouquet": bouquet})
+	var saved := GameManager.save_game({"beds": beds, "bouquet": bouquet, "dacha": dacha.snapshot()})
 	if not saved:
 		notice.text = "Не удалось сохранить игру."
 	return saved
@@ -171,6 +227,7 @@ func _manual_save() -> void:
 
 func _restore() -> void:
 	var saved := GameManager.garden_save
+	dacha.restore(saved.get("dacha", {}))
 	var saved_beds: Variant = saved.get("beds", [])
 	var saved_bouquet: Variant = saved.get("bouquet", [])
 	for index in beds.size():
@@ -196,34 +253,62 @@ func _notification(what: int) -> void:
 
 
 func _refresh() -> void:
+	dacha.refresh_offer()
+	marker.visible = focus >= 0 and not dacha.building
+	for index in beds.size():
+		var bed := beds[index]
+		indicators[index].visible = not bed.is_empty() and not dacha.room and not dacha.building
+		if not bed.is_empty():
+			var left := ceili(float(bed["remaining"]))
+			indicators[index].text = "Полить" if not bed["watered"] else ("%d с" % left if left > 0 else "Готово")
+	if marker.visible:
+		var point := COUNTER
+		if focus < beds.size():
+			point = yard.BEDS[focus]
+		elif focus == beds.size() + 1 and dacha.focus >= 0:
+			var cell: Vector2 = dacha.placed[dacha.focus]["cell"]
+			point = Vector3(cell.x, 0, cell.y)
+		elif focus == beds.size() + 2:
+			point = Vector3(0, 0, 3.35) if dacha.room else Vector3(-4.5, 0, -0.3)
+		marker.position = point + Vector3.UP * 0.06
 	var count: int = bouquet[0] + bouquet[1] + bouquet[2]
 	balance.text = "%d монет    ·    Цветы в корзине: %d" % [GameManager.money, count]
-	hint.text = "Подойдите к горшкам в теплице или к прилавку у дома."
+	hint.text = "Режим обустройства · WASD перемещает камеру" if dacha.building else ("Цветочный дом · выход у края комнаты" if dacha.room else "Горшки в теплице · прилавок возле дома")
 	action.text = "Действие"
 	action.disabled = true
 	if focus < 0:
 		return
+	if focus == beds.size() + 2:
+		hint.text = "Дверь цветочного дома"
+		action.text = "Выйти [E]" if dacha.room else "Войти [E]"
+		action.disabled = false
+		return
+	if focus == beds.size() + 1 and dacha.focus >= 0:
+		hint.text = dacha.plant_hint(dacha.focus)
+		action.text = "Полить [E]"
+		action.disabled = not dacha.can_water(dacha.focus)
+		return
 	if focus == beds.size():
-		hint.text = "Прилавок у дома"
-		action.text = "Продать цветы"
+		hint.text = "В корзине нет цветов для продажи" if count == 0 else "Прилавок у дома"
+		action.text = "Продать цветы [E]"
 		action.disabled = count == 0
 		return
 	var bed := beds[focus]
 	if bed.is_empty():
 		hint.text = "Свободный горшок"
-		action.text = "Посадить"
+		action.text = "Посадить [E]"
 		action.disabled = false
 	else:
 		var flower_name: String = FLOWERS[int(bed["kind"])]["name"]
 		hint.text = flower_name
 		if not bed["watered"]:
-			action.text = "Полить"
+			action.text = "Полить [E]"
 			action.disabled = false
 		elif float(bed["remaining"]) > 0.0:
 			hint.text = "%s · до цветения %d сек." % [flower_name, ceili(bed["remaining"])]
 			action.text = "Растёт"
 		else:
-			action.text = "Собрать"
+			action.text = "Собрать [E]"
 			action.disabled = false
 
 
@@ -236,7 +321,7 @@ func _build_interface() -> void:
 	screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var top := _panel(screen, false)
 	var title := Label.new()
-	title.text = "Цветочная дача"
+	title.text = "Моя цветочная дача"
 	title.add_theme_font_size_override("font_size", 25)
 	top.add_child(title)
 	balance = Label.new()
@@ -269,9 +354,10 @@ func _build_interface() -> void:
 	notice.text = "В теплице ждут свободные горшки. Семена бесплатные."
 	bottom.add_child(notice)
 	var keys := Label.new()
-	keys.text = "WASD / стрелки — идти    ·    E — действие    ·    1–3 — семена    ·    F5 — сохранить"
+	keys.text = "WASD / стрелки · движение    Колесо · камера    F5 · сохранить"
 	keys.add_theme_font_size_override("font_size", 14)
 	bottom.add_child(keys)
+	dacha.make_interface(screen)
 
 
 func _panel(screen: Control, at_bottom: bool) -> VBoxContainer:

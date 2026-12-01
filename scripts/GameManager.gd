@@ -22,6 +22,8 @@ var garden_save: Dictionary = {}
 
 # Путь для сохранения данных
 const SAVE_PATH := "user://game_save.dat"
+const BACKUP_PATH := "user://game_save.bak"
+const LEGACY_PATH := "user://../../Godot/app_userdata/Flower Shop/game_save.dat"
 
 
 func _ready() -> void:
@@ -40,7 +42,7 @@ func add_money(amount: int) -> void:
 
 func spend_money(amount: int) -> bool:
 	"""Потратить деньги (возвращает true если успешно)"""
-	if money >= amount:
+	if amount >= 0 and money >= amount:
 		money -= amount
 		money_changed.emit(money)
 		print("Money spent: ", amount, " | Remaining: ", money)
@@ -81,6 +83,7 @@ func reset_game() -> void:
 func save_game(garden: Dictionary = garden_save) -> bool:
 	"""Сохранить текущее состояние игры"""
 	var save_data := {
+		"version": 2,
 		"money": money,
 		"level": level,
 		"score": score,
@@ -92,7 +95,15 @@ func save_game(garden: Dictionary = garden_save) -> bool:
 	if file:
 		var written := file.store_var(save_data)
 		file.close()
-		if not written or DirAccess.rename_absolute(temp_path, SAVE_PATH) != OK:
+		if not written:
+			return false
+		if not _read_save(SAVE_PATH).is_empty():
+			var backup_temp := BACKUP_PATH + ".tmp"
+			if DirAccess.copy_absolute(SAVE_PATH, backup_temp) != OK:
+				return false
+			if DirAccess.rename_absolute(backup_temp, BACKUP_PATH) != OK:
+				return false
+		if DirAccess.rename_absolute(temp_path, SAVE_PATH) != OK:
 			return false
 		garden_save = garden.duplicate(true)
 		print("Game saved")
@@ -104,21 +115,16 @@ func save_game(garden: Dictionary = garden_save) -> bool:
 
 func load_game() -> bool:
 	"""Загрузить сохраненное состояние игры"""
-	if not FileAccess.file_exists(SAVE_PATH):
-		print("No save file found")
-		return false
-	
-	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if file:
-		var saved: Variant = file.get_var()
-		file.close()
-		if not saved is Dictionary:
-			return false
-		var save_data: Dictionary = saved
+	var save_data: Dictionary = {}
+	for path in [SAVE_PATH, BACKUP_PATH, SAVE_PATH + ".tmp", LEGACY_PATH]:
+		save_data = _read_save(path)
+		if not save_data.is_empty():
+			break
+	if not save_data.is_empty():
 		var saved_garden: Variant = save_data.get("garden", {})
 		garden_save = saved_garden if saved_garden is Dictionary else {}
 		
-		money = save_data.get("money", STARTING_MONEY)
+		money = maxi(0, save_data.get("money", STARTING_MONEY))
 		level = save_data.get("level", 1)
 		score = save_data.get("score", 0)
 		
@@ -131,6 +137,25 @@ func load_game() -> bool:
 	else:
 		print("Failed to load game")
 		return false
+
+
+func _read_save(path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() < 8:
+		return {}
+	var bytes := file.get_32()
+	if bytes != file.get_length() - 4:
+		return {}
+	file.seek(0)
+	var data: Variant = file.get_var()
+	if file.get_error() != OK or not data is Dictionary:
+		return {}
+	for key in ["money", "score", "level"]:
+		if data.has(key) and not data[key] is int:
+			return {}
+	if not data.has("money") or data.get("version", 1) not in [1, 2]:
+		return {}
+	return data
 
 
 func get_current_state() -> Dictionary:
